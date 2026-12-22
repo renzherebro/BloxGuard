@@ -1,5 +1,5 @@
 """Sidebar interface and per-game daily limits, built on app.py."""
-import datetime, json, os, re, subprocess, sys, threading, time
+import datetime, json, os, re, subprocess, sys, threading, time, urllib.request
 from pathlib import Path
 import tkinter as tk
 import app, Roblox_Game_Blocker as core
@@ -8,6 +8,7 @@ from app import BG, PANEL, ROW, LINE, FG, MUTED, HOVER, ACCENT, GREEN, RED, FB, 
 USAGE = core.APP_DIR / "usage.json"
 JOIN = re.compile(r"! Joining game '[^']*' place (\d+)")
 LEAVE = ("Time to disconnect replication data", "leaveUGCGameInternal")
+NAMES = core.APP_DIR / "names.json"
 BIG = ("Segoe UI Semibold", 24)
 NOWINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
@@ -18,6 +19,39 @@ class Parental(app.Dashboard):
     hit = False
     usage = None
     seen = None
+    names = {}
+    tried = {}
+
+    # ----- experience names (looked up from Roblox, then remembered) -----
+    def fetch(self, place):
+        def get(url):
+            with urllib.request.urlopen(url, timeout=8) as r:
+                return json.load(r)
+        try:
+            universe = get(f"https://apis.roblox.com/universes/v1/places/{place}/universe")["universeId"]
+            self.names[place] = get(f"https://games.roblox.com/v1/games?universeIds={universe}")["data"][0]["name"]
+            NAMES.write_text(json.dumps(self.names), encoding="utf-8")
+        except Exception as e:
+            print(e, file=sys.stderr)  # offline or unavailable: retried later
+
+    def title(self, place):
+        g = self.game_for(place)
+        if g:
+            return g["name"]
+        if place in self.names:
+            return self.names[place]
+        if time.monotonic() - self.tried.get(place, -999) > 60:
+            self.tried[place] = time.monotonic()
+            threading.Thread(target=self.fetch, args=(place,), daemon=True).start()
+        return f"Place {place}"
+
+    def played(self):
+        totals = {}
+        for key, seconds in list(self.usage["sec"].items()):
+            if key != "_total":
+                name = self.title(key)
+                totals[name] = totals.get(name, 0) + seconds
+        return sorted(totals.items(), key=lambda x: -x[1])
 
     # ----- saved games and usage -----
     def load_games(self):
@@ -39,6 +73,10 @@ class Parental(app.Dashboard):
             self.usage = json.loads(USAGE.read_text(encoding="utf-8"))
         except Exception:
             self.usage = {}
+        try:
+            self.names = json.loads(NAMES.read_text(encoding="utf-8"))
+        except Exception:
+            self.names = {}
         self.new_day()
 
     def new_day(self):
@@ -109,6 +147,8 @@ class Parental(app.Dashboard):
         sec["_total"] = sec.get("_total", 0) + seconds
         g = self.game_for(self.place)
         if not g:
+            sec[self.place] = self.used(self.place) + seconds
+            self.title(self.place)  # starts the name lookup
             return
         sec[g["id"]] = self.used(g["id"]) + seconds
         if g["mode"] == "limit":
@@ -193,7 +233,7 @@ class Parental(app.Dashboard):
             self.canvas.yview_scroll(-1 if e.delta > 0 else 1, "units")
 
     def signature(self):
-        return self.place, {k: int(v // 60) for k, v in self.usage["sec"].items()}, self.usage["date"]
+        return self.place, len(self.names), {k: int(v // 60) for k, v in self.usage["sec"].items()}, self.usage["date"]
 
     def tick(self):
         super().tick()  # status light; reschedules itself
@@ -223,11 +263,16 @@ class Parental(app.Dashboard):
         label(c, value, FH).pack(anchor="w")
 
     def overview(self):
-        g = self.game_for(self.place) if self.place else None
         self.stat("Roblox playtime today", mins(self.used("_total")))
-        self.stat("Now playing", g["name"] if g else f"Place {self.place}" if self.place else "Nothing detected")
+        self.stat("Now playing", self.title(self.place) if self.place else "Nothing detected")
         self.stat("Games managed", str(len(self.games)))
         self.stat("Currently blocked", str(sum(x["mode"] == "block" or self.reached(x) for x in self.games)))
+        self.play_list()
+
+    def play_list(self):
+        label(self.body, "Played today", FH).pack(anchor="w", pady=px(8))
+        for name, seconds in self.played():
+            self.stat(name[:48], mins(seconds))
 
     def limits(self):
         games = [g for g in self.games if g["mode"] == "limit"]
@@ -247,8 +292,7 @@ class Parental(app.Dashboard):
 
     def activity(self):
         label(self.body, "Today only. History and graphs are planned for later.", fg=MUTED).pack(anchor="w", pady=(0, px(10)))
-        for g in sorted(self.games, key=lambda g: -self.used(g["id"])):
-            self.stat(g["name"], mins(self.used(g["id"])))
+        self.play_list()
 
     def management(self):
         top = tk.Frame(self.body, bg=BG)
