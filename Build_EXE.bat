@@ -25,7 +25,7 @@ if errorlevel 1 goto :failed
 echo.
 echo Building a standalone Windows executable...
 py -3 -m PyInstaller --noconfirm --clean --onefile --windowed ^
-  --name BloxGuard --distpath "%~dp0dist" --workpath "%TEMP%\rgb_build" --specpath "%TEMP%\rgb_build" ^
+  --name BloxGuard --icon "%~dp0BloxGuard.ico" --distpath "%~dp0dist" --workpath "%TEMP%\rgb_build" --specpath "%TEMP%\rgb_build" ^
   --collect-all pystray ^
   --collect-all PIL ^
   parental.py

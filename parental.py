@@ -2,7 +2,10 @@
 import datetime, json, os, re, subprocess, sys, threading, time, urllib.request
 from pathlib import Path
 import tkinter as tk
+from PIL import Image, ImageDraw
 import app, Roblox_Game_Blocker as core
+from schedules import Schedules
+from extra import ExtraTime
 from app import BG, PANEL, ROW, LINE, FG, MUTED, HOVER, ACCENT, GREEN, RED, FB, FH, px, label, button, entry
 
 USAGE = core.APP_DIR / "usage.json"
@@ -14,11 +17,19 @@ NOWINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 def mins(seconds): return f"{int(seconds // 60)} min"
 
-class Parental(app.Dashboard):
+def hm(seconds):
+    h, m = divmod(int(seconds // 60), 60)
+    return f"{h}h {m}m" if h and m else f"{h}h" if h else f"{m}m"
+
+OVERALL = core.APP_DIR / "overall.json"
+
+class Parental(ExtraTime, Schedules, app.Dashboard):
     place = None
     hit = False
     usage = None
     seen = None
+    open = False  # a Roblox window exists, even if no game is identified
+    overall = {"on": False, "minutes": 0}
     names = {}
     tried = {}
 
@@ -77,6 +88,11 @@ class Parental(app.Dashboard):
             self.names = json.loads(NAMES.read_text(encoding="utf-8"))
         except Exception:
             self.names = {}
+        try:
+            self.overall = json.loads(OVERALL.read_text(encoding="utf-8"))
+        except Exception:
+            self.overall = {"on": False, "minutes": 0}
+        self.load_schedule()
         self.new_day()
 
     def new_day(self):
@@ -95,7 +111,7 @@ class Parental(app.Dashboard):
         return next((g for g in self.games if place in g.get("ids", [g["id"]])), None)
 
     def reached(self, g):
-        return g.get("mode") == "limit" and self.used(g["id"]) >= g["limit"] * 60
+        return g.get("mode") == "limit" and self.used(g["id"]) >= self.limit_for(g)
 
     # ----- monitoring -----
     def feed(self, line, live):
@@ -138,13 +154,45 @@ class Parental(app.Dashboard):
     def notify(self, text):
         if self.icon:
             self.icon.notify(text, "BloxGuard")
+        try:
+            import winsound  # audible even if Windows hides the pop-up
+            winsound.MessageBeep(winsound.MB_ICONEXCLAMATION)
+        except ImportError:
+            pass
+
+    def warn(self, key, name, limit):
+        left = limit - self.used("_total" if key == "_overall" else key)
+        done = self.usage["warned"].setdefault(key, [])
+        due = [t for t in (600, 300, 60, 0) if left <= t and t not in done and (t == 0 or limit > t)]
+        if due:
+            done.extend(due)
+            t = min(due)
+            self.notify(f"{name}: " + (f"{t // 60} minute{'s' if t > 60 else ''} remaining." if t else "time limit reached."))
+
+    def overall_reached(self):
+        return self.overall["on"] and self.used("_total") >= self.overall_limit()
+
+    def window_open(self):
+        try:
+            import ctypes
+            u = ctypes.windll.user32
+            u.FindWindowW.restype = ctypes.c_void_p
+            u.IsWindowVisible.argtypes = [ctypes.c_void_p]
+            h = u.FindWindowW(None, "Roblox")
+            return bool(h and u.IsWindowVisible(h)) and self.roblox_running()
+        except (AttributeError, OSError):
+            return False
 
     def count(self, seconds):
         self.new_day()
-        if not self.place:
+        if not (self.place or self.open):
             return
         sec = self.usage["sec"]
-        sec["_total"] = sec.get("_total", 0) + seconds
+        sec["_total"] = sec.get("_total", 0) + seconds  # added once per tick, whatever the game
+        if self.overall["on"]:
+            self.warn("_overall", "Daily Roblox time", self.overall_limit())
+        if not self.place:
+            return
         g = self.game_for(self.place)
         if not g:
             sec[self.place] = self.used(self.place) + seconds
@@ -152,30 +200,28 @@ class Parental(app.Dashboard):
             return
         sec[g["id"]] = self.used(g["id"]) + seconds
         if g["mode"] == "limit":
-            left = g["limit"] * 60 - self.used(g["id"])
-            done = self.usage["warned"].setdefault(g["id"], [])
-            due = [t for t in (600, 300, 0) if left <= t and t not in done and (t == 0 or g["limit"] * 60 > t)]
-            if due:
-                done.extend(due)
-                t = min(due)
-                self.notify(f"{g['name']}: " + (f"{t // 60} minutes remaining." if t else "time limit reached."))
+            self.warn(g["id"], g["name"], self.limit_for(g))
 
     def enforce(self):
         g = self.game_for(self.place) if self.place else None
-        if self.hit or (g and (g["mode"] == "block" or self.reached(g))):
+        over = (self.place or self.open) and (self.overall_reached() or not self.allowed())
+        if self.hit or over or (g and (g["mode"] == "block" or self.reached(g))):
             self.kill()
-            self.hit = False
+            self.hit = self.open = False
 
     def monitor(self):
         stop = self.stop_event
         if self.usage is None:
             self.load_usage()
         self.path, self.pos, self.place, self.hit = None, 0, None, False
-        last = saved = checked = time.monotonic()
+        last = saved = checked = looked = time.monotonic()
         while not stop.is_set():
             try:
                 now = time.monotonic()
                 step, last = min(now - last, 3), now  # sleep or hibernate is not playtime
+                if now - looked >= 3:
+                    looked = now
+                    self.open = self.window_open()
                 with self.lock:
                     self.count(step)
                     self.read_log()
@@ -194,7 +240,25 @@ class Parental(app.Dashboard):
         self.save_usage()
 
     # ----- window -----
+    def make_image(self):
+        # draw large, then shrink, so edges stay sharp (not stretched from 64 px)
+        im = Image.new("RGBA", (1024, 1024), (0, 0, 0, 0))
+        d = ImageDraw.Draw(im)
+        d.rounded_rectangle((32, 32, 992, 992), radius=256, fill=ACCENT)
+        d.ellipse((240, 240, 784, 784), outline="white", width=96)
+        d.line((336, 688, 688, 336), fill="white", width=96)
+        return im.resize((256, 256), 1)  # 1 = Lanczos
+
+    def set_icon(self):
+        try:
+            ico = core.APP_DIR / "icon.ico"
+            self.make_image().save(ico, sizes=[(n, n) for n in (16, 20, 24, 32, 40, 48, 64, 96, 128, 256)])
+            self.root.iconbitmap(default=str(ico))  # main window and pop-ups
+        except Exception as e:
+            print(e, file=sys.stderr)
+
     def build(self):
+        self.set_icon()
         r = self.root
         if self.usage is None:
             self.load_usage()
@@ -208,7 +272,7 @@ class Parental(app.Dashboard):
         side.pack(side="left", fill="y")
         label(side, "BloxGuard", FH).pack(anchor="w", pady=(0, px(20)))
         self.tabs = {}
-        for name in ("Overview", "Game Management", "Time Limits", "Activity Reports", "Settings"):
+        for name in ("Overview", "Game Management", "Time Limits", "Schedules", "Activity Reports", "Settings"):
             t = label(side, name, FB, anchor="w", padx=px(12), pady=px(9), cursor="hand2", takefocus=1, width=16)
             t.pack(fill="x", pady=px(2))
             for ev in ("<Button-1>", "<Return>"):
@@ -233,11 +297,11 @@ class Parental(app.Dashboard):
             self.canvas.yview_scroll(-1 if e.delta > 0 else 1, "units")
 
     def signature(self):
-        return self.place, len(self.names), {k: int(v // 60) for k, v in self.usage["sec"].items()}, self.usage["date"]
+        return self.allowed(), self.running, self.place, self.open, len(self.names), {k: int(v // 60) for k, v in self.usage["sec"].items()}, self.usage["date"]
 
     def tick(self):
         super().tick()  # status light; reschedules itself
-        if self.tab in ("Overview", "Time Limits", "Activity Reports") and self.signature() != self.seen:
+        if self.tab in ("Overview", "Time Limits", "Schedules", "Activity Reports") and self.signature() != self.seen:
             self.show(self.tab)
 
     def show(self, name):
@@ -250,7 +314,7 @@ class Parental(app.Dashboard):
             child.destroy()
         label(self.body, name, BIG).pack(anchor="w", pady=(0, px(14)))
         {"Overview": self.overview, "Game Management": self.management, "Time Limits": self.limits,
-         "Activity Reports": self.activity, "Settings": self.settings_page}[name]()
+         "Schedules": self.schedules_page, "Activity Reports": self.activity, "Settings": self.settings_page}[name]()
 
     def card(self, parent=None):
         c = tk.Frame(parent or self.body, bg=ROW, padx=px(16), pady=px(12))
@@ -263,11 +327,67 @@ class Parental(app.Dashboard):
         label(c, value, FH).pack(anchor="w")
 
     def overview(self):
-        self.stat("Roblox playtime today", mins(self.used("_total")))
-        self.stat("Now playing", self.title(self.place) if self.place else "Nothing detected")
+        button(self.body, "Grant Extra Time", self.grant_extra).pack(anchor="w", pady=(0, px(12)))
+        self.schedule_status()
+        self.usage_card()
+        self.extra_cards()
+        self.stat("Now playing", self.title(self.place) if self.place else "Roblox is open" if self.open else "Nothing detected")
         self.stat("Games managed", str(len(self.games)))
         self.stat("Currently blocked", str(sum(x["mode"] == "block" or self.reached(x) for x in self.games)))
         self.play_list()
+
+    def usage_card(self):
+        used, total = self.used("_total"), self.overall_limit()
+        c = self.card()
+        label(c, "Today's Roblox usage", fg=MUTED).pack(anchor="w")
+        if not self.overall["on"]:
+            label(c, f"{hm(used)} used", FH).pack(anchor="w")
+            label(c, "Overall limit is off", fg=MUTED).pack(anchor="w")
+            return
+        color = RED if used >= total else ACCENT
+        label(c, f"{hm(used)} used / {hm(total)} allowed", FH).pack(anchor="w")
+        left = f"{hm(total - used + 59)} remaining" if used < total else "Daily limit reached"
+        label(c, left, fg=RED if used >= total else MUTED).pack(anchor="w")
+        bar = tk.Frame(c, bg=LINE, height=px(8))
+        bar.pack(fill="x", pady=(px(8), 0))
+        tk.Frame(bar, bg=color).place(relwidth=min(used / max(total, 1), 1), relheight=1)
+
+    def settings_page(self):
+        super().settings_page()
+        on, minutes = self.overall["on"], self.overall["minutes"]
+        c = self.card()
+        button(c, "Turn off" if on else "Turn on", self.toggle_overall).pack(side="right")
+        button(c, "Set time", self.set_overall, PANEL, LINE).pack(side="right", padx=px(8))
+        label(c, "Overall daily limit", FB).pack(anchor="w")
+        state = f"{'On' if on else 'Off'}, {hm(minutes * 60)} a day" if minutes else "Off, no time set"
+        label(c, state, fg=MUTED).pack(anchor="w")
+
+    def save_overall(self, on, minutes):
+        with self.lock:
+            self.overall = {"on": on, "minutes": minutes}
+            OVERALL.write_text(json.dumps(self.overall), encoding="utf-8")
+            self.usage["warned"].pop("_overall", None)
+        self.fill()
+
+    def set_overall(self):
+        if not self.verify_password("Enter your password to change the overall limit."):
+            return
+        h, m = divmod(self.overall["minutes"] or 120, 60)
+        note = "Total Roblox time allowed each day."
+        while True:
+            v = self.ask("Overall daily limit", [("Hours", False, str(h)), ("Minutes", False, str(m))], note, "Save and turn on")
+            if v is None:
+                return
+            h, m = (x.strip() or "0" for x in v)
+            if h.isdecimal() and m.isdecimal() and 1 <= int(h) * 60 + int(m) <= 1440:
+                return self.save_overall(True, int(h) * 60 + int(m))
+            note = "Enter a time from 1 minute to 24 hours."
+
+    def toggle_overall(self):
+        if not self.overall["minutes"]:
+            return self.set_overall()
+        if self.verify_password("Enter your password to change the overall limit."):
+            self.save_overall(not self.overall["on"], self.overall["minutes"])
 
     def play_list(self):
         label(self.body, "Played today", FH).pack(anchor="w", pady=px(8))
@@ -279,13 +399,13 @@ class Parental(app.Dashboard):
         if not games:
             label(self.body, "No limits yet. Add one in Game Management.", fg=MUTED).pack(anchor="w")
         for g in games:
-            used, total = self.used(g["id"]), g["limit"] * 60
+            used, total = self.used(g["id"]), self.limit_for(g)
             state = "Limit reached" if used >= total else "Playing" if self.game_for(self.place) is g else "Available"
             color = RED if used >= total else GREEN if state == "Playing" else ACCENT
             c = self.card()
             label(c, state, FB, color).pack(side="top", anchor="e")
             label(c, g["name"], FH).pack(anchor="w")
-            label(c, f"Used {mins(used)} of {g['limit']} min, {mins(max(total - used, 0) + 59)} left", fg=MUTED).pack(anchor="w")
+            label(c, f"Used {mins(used)} of {int(total // 60)} min, {mins(max(total - used, 0) + 59)} left", fg=MUTED).pack(anchor="w")
             bar = tk.Frame(c, bg=LINE, height=px(8))
             bar.pack(fill="x", pady=(px(8), 0))
             tk.Frame(bar, bg=color).place(relwidth=min(used / total, 1), relheight=1)
