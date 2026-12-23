@@ -1,61 +1,73 @@
 # 🛡️ BloxGuard
 
-A lightweight Windows parental control app for Roblox. Block specific games or set daily playtime limits for each game using their Roblox Place IDs.
+A lightweight Windows parental control app for Roblox. Manage which games can be played, set daily time limits, control play schedules, and monitor Roblox activity — all from one simple application.
 
-> ✅ **Status:** Tested on Windows and working.
+## ✨ Features
 
-## 🎮 Features
+### 🎮 Game Blocking
+- Block specific Roblox games using their Place IDs.
+- Automatically detect when a blocked game is joined.
+- Close Roblox when a blocked game is detected.
+- Support multiple Place IDs for games with different areas or places.
 
-- 🚫 **Game Blocking** – Automatically closes Roblox when a blocked game is detected.
-- ⏱️ **Daily Time Limits** – Set a separate daily playtime limit for each game.
-- 🔔 **Time Warnings** – Get warnings when 10 or 5 minutes remain, and when time is up.
-- 🛑 **Automatic Blocking** – Closes Roblox when a game's time limit is reached and prevents rejoining that game for the rest of the day.
-- 🌙 **Daily Reset** – Playtime automatically resets at midnight using your computer's local time.
-- 📊 **Playtime Tracking** – See how much time has been spent playing each game today.
-- 📥 **System Tray** – Runs quietly in the background without staying on your taskbar.
-- 🚀 **Windows Startup** – Optionally starts automatically when you turn on your PC.
-- 🔐 **Password Protection** – Requires a password to manage games, stop monitoring or exit the application.
+### ⏳ Playtime Limits
+- Set individual daily time limits for specific Roblox games.
+- Set an overall daily Roblox time limit across all games.
+- Automatically close Roblox when a time limit is reached.
+- Prevent further play for the rest of the day after reaching a limit.
+- Get warnings when 10 minutes and 5 minutes remain.
+- View today's playtime for individual games.
+
+### ⏰ Play Schedules
+- Choose when Roblox is allowed to be played.
+- Create multiple schedules with custom names.
+- Select multiple days for each schedule.
+- Set custom start and end times.
+- Create different schedules for weekdays and weekends.
+- Edit, enable, disable, or delete schedules.
+- Automatically close Roblox outside allowed hours.
+
+### 🎁 Extra Playtime
+- Grant additional playtime without changing normal daily limits.
+- Quick options for 15, 30, and 60 extra minutes.
+- Set a custom amount of extra time.
+- Grant extra time for all Roblox games or a specific game.
+- Require the parent password before granting extra time.
+- Extra allowances automatically reset at midnight.
+
+### 🔒 Protection & Convenience
+- Runs quietly in the Windows system tray.
+- Option to start automatically with Windows.
+- Password protection for important settings and actions.
+- Background monitoring without needing to keep the main window open.
 
 ## 📸 Screenshots
 
-<img width="858" height="609" alt="image" src="https://github.com/user-attachments/assets/cbd32009-b5b4-443c-937a-f88167b8cb3d" />
-
-
-<img width="853" height="602" alt="image" src="https://github.com/user-attachments/assets/5d66c276-4efc-45cf-8951-226e8986be11" />
-
-
-<img width="854" height="605" alt="image" src="https://github.com/user-attachments/assets/b910d01d-8c44-4036-8b54-e5f8abc1888f" />
+<img width="1435" height="830" alt="image" src="https://github.com/user-attachments/assets/f9c5f9a3-4056-4faf-8d7c-a7f10e9fe2bf" />
 
 
 
+<img width="1439" height="840" alt="image" src="https://github.com/user-attachments/assets/cf6fd7b8-c6b1-4a8a-98fb-a900cf05829c" />
 
-## 📦 Installation & Build
 
-**Requirements:**
-- Windows
-- Python 3
-- Internet connection for building.
 
-### Steps
+<img width="1439" height="849" alt="image" src="https://github.com/user-attachments/assets/1cfb5613-23b4-4c41-b616-962ba8fcf8b4" />
 
-1. Download and extract the project.
-2. Move it to a simple folder, such as `C:\BloxGuard`.
-3. Run `Build_EXE.bat`.
-4. Once the build finishes, open `dist\BloxGuard.exe`.
 
-## 🚀 How to Use
 
-1. Launch BloxGuard.
-2. Create a password on first launch.
-3. Open **Game Management**.
-4. Click **+ Add Game**.
-5. Enter the Roblox game's name and Place ID.
-6. Set a daily time limit in minutes, or leave it empty to block the game.
-7. Close the window. BloxGuard will continue monitoring Roblox from the system tray.
 
-### 🔎 Finding a Game's Place ID
+## 🚀 Getting Started
 
-Open the Roblox game page and look at its URL.
+1. Download the latest BloxGuard release.
+2. Run `BloxGuard.exe`.
+3. Configure your blocked games and time limits.
+4. Set up your play schedules.
+5. Let BloxGuard monitor Roblox in the background.
+
+## 🎮 How to Find a Roblox Place ID
+
+1. Open the Roblox game you want to manage.
+2. Copy its URL.
 
 Example:
 
@@ -63,29 +75,40 @@ Example:
 
 The Place ID is `123456`.
 
-For games with multiple areas, you can add multiple Place IDs separated by commas.
+You can use multiple Place IDs separated by commas when a game has multiple areas.
 
-Use **Edit**, **Block/Unblock** or **Remove** to manage your games.
+## 🛠️ Building From Source
+
+BloxGuard is built with Python 3.
+
+To build the executable:
+
+1. Download or clone this repository.
+2. Open the project folder.
+3. Run `Build_EXE.bat`.
+4. Find the generated executable inside the `dist` folder.
 
 ## ⚠️ Limitations
 
-- Game detection relies on Roblox log files, so a game may start loading before Roblox closes.
-- Roblox updates could potentially affect game detection.
-- Someone with sufficient access to Windows can end the application through Task Manager or change the computer's clock.
-- Windows may display an unknown publisher warning because the application is not digitally signed.
+- Game detection relies on Roblox log files.
+- A game may begin loading before BloxGuard detects it and closes Roblox.
+- Roblox updates may change its log format and affect detection.
+- Like most software running on a user's Windows account, BloxGuard cannot guarantee tamper-proof enforcement.
+- Windows may display an unknown publisher warning because the executable is not code-signed.
+- BloxGuard is an independent project and is not affiliated with or endorsed by Roblox.
 
-## ⭐ Support BloxGuard
+## ⭐ Support the Project
 
-If you find BloxGuard useful, consider giving the project a **star ⭐ on GitHub**!
+If you find BloxGuard useful, consider giving the repository a **star ⭐** on GitHub!
 
-Your support helps the project gain visibility and motivates further development.
+It helps support the project and encourages further development.
 
-- 🐛 **Found a bug?** Open an issue and report it.
-- 💡 **Have an idea?** Feature suggestions and improvements are always welcome.
-- ❤️ **Enjoying BloxGuard?** Give it a star to show your support!
+🐛 Found a bug? Open an issue.
 
-**Thanks for supporting BloxGuard!**
+💡 Have an idea? Suggest a feature.
+
+Every bit of support is appreciated!
 
 ---
 
-<sub>BloxGuard is an independent project and is not affiliated with, endorsed by, or sponsored by Roblox Corporation.</sub>
+Made with ❤️ for safer Roblox gaming.
